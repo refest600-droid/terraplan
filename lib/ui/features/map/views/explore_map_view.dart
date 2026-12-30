@@ -119,6 +119,9 @@ class _ExploreMapViewState extends State<ExploreMapView> {
           intensity: 0.45,
         ),
       );
+      if (kIsWeb) {
+        await controller.setProjection('globe');
+      }
     } catch (_) {
       // Optional visual enhancement.
     }
@@ -761,19 +764,6 @@ class _ExploreMapViewState extends State<ExploreMapView> {
   }
 
   Widget _buildMapLibreView() {
-    if (kIsWeb) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Live MapLibre 3D vector view with offline storage runs natively on Android and iOS.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-        ),
-      );
-    }
-
     return ml.MapLibreMap(
       key: ValueKey('map_${widget.offlineViewModel.activeStyleId}'),
       styleString: widget.offlineViewModel.activeStyle.url,

@@ -1,0 +1,9 @@
+{
+  "latestVersion": "1.0.0",
+  "latestBuild": 1,
+  "minSupportedBuild": 1,
+  "forceUpdate": false,
+  "releaseNotes": "Initial TerraPlan release with interactive 3D Globe, live 3D vector maps, offline region downloads, multi-day trip itineraries, and JSON/GPX import/export.",
+  "androidApkUrl": "https://github.com/refest600-droid/terraplan/releases/latest/download/app-arm64-v8a-release.apk",
+  "webAppUrl": "https://refest600-droid.github.io/terraplan/"
+}

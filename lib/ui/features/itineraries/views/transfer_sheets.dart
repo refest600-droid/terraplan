@@ -41,14 +41,14 @@ class _ExportTripSheetState extends State<ExportTripSheet> {
   Future<void> _saveToFile() async {
     setState(() => _savingFile = true);
     try {
-      final file = await widget.transferService.saveExportToFile(
+      final path = await widget.transferService.saveExportToFile(
         widget.trip,
         _format,
       );
       if (!mounted) return;
-      setState(() => _savedPath = file.path);
+      setState(() => _savedPath = path);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Saved export: ${file.path}')),
+        SnackBar(content: Text('Saved export: $path')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -331,7 +331,7 @@ class _ImportTripSheetState extends State<ImportTripSheet> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
-                    file.format == ExportFormat.gpx
+                    file.isGpx
                         ? Icons.route_rounded
                         : Icons.data_object_rounded,
                     size: 20,

@@ -68,6 +68,11 @@ flutter run                                # on a connected Android/iOS device o
 flutter build apk --release --split-per-abi # smaller production Android APKs per CPU ABI
 ```
 
+### Web App, APK Downloads & Auto-Updates
+- **Browser App (GitHub Pages)**: `https://refest600-droid.github.io/terraplan/` (deployed by [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml))
+- **Android APK (GitHub Releases)**: `https://github.com/refest600-droid/terraplan/releases/latest/download/app-arm64-v8a-release.apk`
+- **Mandatory / Optional App Updates**: Bump `version:` in `pubspec.yaml` (e.g., `1.0.1+2`) and update `web/app-version.json` (`latestBuild`, `minSupportedBuild`, and/or `forceUpdate: true`). Pushing to `main` automatically rebuilds and publishes the web app, APKs, and `app-version.json`, and existing installed apps prompt (or demand) updating on launch when online.
+
 ### Requirements
 - Flutter 3.44+ (built & tested with **Flutter 3.50.0 / Dart 3.14.0**)
 - Android: `minSdk 24`, `compileSdk 36`

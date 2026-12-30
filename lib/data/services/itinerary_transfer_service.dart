@@ -1,27 +1,15 @@
 import 'dart:convert';
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:xml/xml.dart';
 import '../../domain/models/trip_itinerary.dart';
+import 'export_storage_stub.dart'
+    if (dart.library.io) 'export_storage_io.dart';
+
+export 'export_storage_stub.dart'
+    if (dart.library.io) 'export_storage_io.dart'
+    show SavedExportFile;
 
 enum ExportFormat { json, gpx }
-
-class SavedExportFile {
-  const SavedExportFile({
-    required this.name,
-    required this.path,
-    required this.format,
-    required this.modifiedAt,
-    required this.sizeBytes,
-  });
-
-  final String name;
-  final String path;
-  final ExportFormat format;
-  final DateTime modifiedAt;
-  final int sizeBytes;
-}
 
 class ItineraryTransferService {
   const ItineraryTransferService();
@@ -310,17 +298,7 @@ class ItineraryTransferService {
     );
   }
 
-  Future<Directory> _getExportsDirectory() async {
-    final base = await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}/terraplan_exports');
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir;
-  }
-
-  Future<File> saveExportToFile(TripItinerary trip, ExportFormat format) async {
-    final dir = await _getExportsDirectory();
+  Future<String> saveExportToFile(TripItinerary trip, ExportFormat format) async {
     final slug = trip.name
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
@@ -328,44 +306,18 @@ class ItineraryTransferService {
     final safeSlug = slug.isEmpty ? 'trip' : slug;
     final ext = format == ExportFormat.json ? 'json' : 'gpx';
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final file = File('${dir.path}/${safeSlug}_$timestamp.$ext');
     final content = format == ExportFormat.json
         ? exportTripToJson(trip)
         : exportTripToGpx(trip);
-    return file.writeAsString(content);
+    return saveExportFileImpl(
+      fileName: '${safeSlug}_$timestamp.$ext',
+      content: content,
+    );
   }
 
-  Future<List<SavedExportFile>> listSavedExports() async {
-    try {
-      final dir = await _getExportsDirectory();
-      final files = await dir.list().toList();
-      final results = <SavedExportFile>[];
-      for (final entity in files) {
-        if (entity is! File) continue;
-        final lower = entity.path.toLowerCase();
-        if (!lower.endsWith('.json') && !lower.endsWith('.gpx')) continue;
-        final stat = await entity.stat();
-        final name = entity.path.split(Platform.pathSeparator).last;
-        results.add(
-          SavedExportFile(
-            name: name,
-            path: entity.path,
-            format: lower.endsWith('.gpx')
-                ? ExportFormat.gpx
-                : ExportFormat.json,
-            modifiedAt: stat.modified,
-            sizeBytes: stat.size,
-          ),
-        );
-      }
-      results.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
-      return results;
-    } catch (_) {
-      return const [];
-    }
-  }
+  Future<List<SavedExportFile>> listSavedExports() => listExportFilesImpl();
 
-  Future<String> readExportFile(String path) => File(path).readAsString();
+  Future<String> readExportFile(String path) => readExportFileImpl(path);
 }
 
 extension on String {

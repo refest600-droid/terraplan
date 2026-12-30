@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import '../../../data/services/update_check_service.dart';
 import '../itineraries/view_models/trips_view_model.dart';
 import '../itineraries/views/trips_list_view.dart';
 import '../map/view_models/map_view_model.dart';
 import '../map/views/explore_map_view.dart';
 import '../offline/view_models/offline_view_model.dart';
 import '../offline/views/offline_maps_view.dart';
+import '../updates/update_dialog.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -12,11 +14,13 @@ class HomeShell extends StatefulWidget {
     required this.mapViewModel,
     required this.tripsViewModel,
     required this.offlineViewModel,
+    this.updateCheckService,
   });
 
   final MapViewModel mapViewModel;
   final TripsViewModel tripsViewModel;
   final OfflineViewModel offlineViewModel;
+  final UpdateCheckService? updateCheckService;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -24,6 +28,21 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.updateCheckService != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdates());
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (widget.offlineViewModel.isOfflineMode) return;
+    final info = await widget.updateCheckService?.checkForUpdates();
+    if (!mounted || info == null || !info.isUpdateAvailable) return;
+    await AppUpdateDialog.show(context, info);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +68,7 @@ class _HomeShellState extends State<HomeShell> {
             offlineViewModel: widget.offlineViewModel,
             tripsViewModel: widget.tripsViewModel,
             mapViewModel: widget.mapViewModel,
+            updateCheckService: widget.updateCheckService,
             onJumpToMap: () => setState(() => _selectedIndex = 0),
           ),
         ],

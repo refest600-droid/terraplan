@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../../data/services/update_check_service.dart';
 import '../../../core/map_styles.dart';
 import '../../itineraries/view_models/trips_view_model.dart';
 import '../../map/view_models/map_view_model.dart';
+import '../../updates/update_dialog.dart';
 import '../view_models/offline_view_model.dart';
 
 class OfflineMapsView extends StatelessWidget {
@@ -11,12 +14,46 @@ class OfflineMapsView extends StatelessWidget {
     required this.tripsViewModel,
     required this.mapViewModel,
     required this.onJumpToMap,
+    this.updateCheckService,
   });
 
   final OfflineViewModel offlineViewModel;
   final TripsViewModel tripsViewModel;
   final MapViewModel mapViewModel;
   final VoidCallback onJumpToMap;
+  final UpdateCheckService? updateCheckService;
+
+  Future<void> _manualUpdateCheck(BuildContext context) async {
+    final service = updateCheckService ?? UpdateCheckService();
+    final info = await service.checkForUpdates();
+    if (!context.mounted) return;
+    if (info == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not reach update server. Check your connection.'),
+        ),
+      );
+      return;
+    }
+    if (info.isUpdateAvailable) {
+      await AppUpdateDialog.show(context, info);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'You are up to date (v${info.currentVersion}, build ${info.currentBuild}).',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openExternal(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -328,6 +365,49 @@ class OfflineMapsView extends StatelessWidget {
                   ),
                 );
               }),
+              const SizedBox(height: 18),
+              Text(
+                'App Updates & Links',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.system_update_rounded),
+                      title: const Text('Check for App Updates'),
+                      subtitle: const Text(
+                        'Checks latest version manifest and prompts if a new build is live.',
+                      ),
+                      trailing: FilledButton.tonal(
+                        onPressed: () => _manualUpdateCheck(context),
+                        child: const Text('Check'),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.public_rounded),
+                      title: const Text('Open Web Browser Version'),
+                      subtitle: const Text(UpdateCheckService.defaultWebUrl),
+                      trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                      onTap: () =>
+                          _openExternal(UpdateCheckService.defaultWebUrl),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.android_rounded),
+                      title: const Text('Download Latest Android APK'),
+                      subtitle: const Text('ARM64 release build'),
+                      trailing: const Icon(Icons.download_rounded, size: 18),
+                      onTap: () =>
+                          _openExternal(UpdateCheckService.defaultApkUrl),
+                    ),
+                  ],
+                ),
+              ),
             ],
           );
         },

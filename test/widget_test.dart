@@ -7,6 +7,7 @@ import 'package:terraplan/data/services/geocoding_service.dart';
 import 'package:terraplan/data/services/itinerary_transfer_service.dart';
 import 'package:terraplan/data/services/local_storage_service.dart';
 import 'package:terraplan/data/services/offline_map_service.dart';
+import 'package:terraplan/data/services/update_check_service.dart';
 import 'package:terraplan/data/services/world_data_service.dart';
 import 'package:terraplan/domain/models/trip_itinerary.dart';
 import 'package:terraplan/main.dart';
@@ -200,5 +201,62 @@ void main() {
 
     // Reject empty or malformed input cleanly.
     expect(() => transfer.importFromString('   '), throwsFormatException);
+  });
+
+  test('AppUpdateInfo flags optional vs mandatory updates accurately', () {
+    const upToDate = AppUpdateInfo(
+      currentVersion: '1.0.0',
+      currentBuild: 2,
+      latestVersion: '1.0.0',
+      latestBuild: 2,
+      minSupportedBuild: 1,
+      forceUpdate: false,
+      releaseNotes: '',
+      androidApkUrl: UpdateCheckService.defaultApkUrl,
+      webAppUrl: UpdateCheckService.defaultWebUrl,
+    );
+    expect(upToDate.isUpdateAvailable, isFalse);
+    expect(upToDate.isUpdateRequired, isFalse);
+
+    const optional = AppUpdateInfo(
+      currentVersion: '1.0.0',
+      currentBuild: 1,
+      latestVersion: '1.1.0',
+      latestBuild: 2,
+      minSupportedBuild: 1,
+      forceUpdate: false,
+      releaseNotes: 'New continent layers',
+      androidApkUrl: UpdateCheckService.defaultApkUrl,
+      webAppUrl: UpdateCheckService.defaultWebUrl,
+    );
+    expect(optional.isUpdateAvailable, isTrue);
+    expect(optional.isUpdateRequired, isFalse);
+
+    const mandatory = AppUpdateInfo(
+      currentVersion: '1.0.0',
+      currentBuild: 1,
+      latestVersion: '2.0.0',
+      latestBuild: 3,
+      minSupportedBuild: 2,
+      forceUpdate: false,
+      releaseNotes: 'Required update for new inputs',
+      androidApkUrl: UpdateCheckService.defaultApkUrl,
+      webAppUrl: UpdateCheckService.defaultWebUrl,
+    );
+    expect(mandatory.isUpdateAvailable, isTrue);
+    expect(mandatory.isUpdateRequired, isTrue);
+
+    const forcedFlag = AppUpdateInfo(
+      currentVersion: '1.0.0',
+      currentBuild: 2,
+      latestVersion: '1.0.1',
+      latestBuild: 3,
+      minSupportedBuild: 1,
+      forceUpdate: true,
+      releaseNotes: 'Urgent update',
+      androidApkUrl: UpdateCheckService.defaultApkUrl,
+      webAppUrl: UpdateCheckService.defaultWebUrl,
+    );
+    expect(forcedFlag.isUpdateRequired, isTrue);
   });
 }
