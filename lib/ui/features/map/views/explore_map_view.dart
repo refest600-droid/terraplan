@@ -37,17 +37,80 @@ class _ExploreMapViewState extends State<ExploreMapView> {
   static const String _routeLayerId = 'terraplan_route_layer';
   static const String _stopsSourceId = 'terraplan_stops_source';
   static const String _stopsLayerId = 'terraplan_stops_layer';
+  static const String _terrainSourceId = 'terraplan_terrain_dem';
+
+  static const List<String> _vectorLabelLayers = [
+    'waterway_line_label',
+    'water_name_point_label',
+    'water_name_line_label',
+    'poi_r20',
+    'poi_r7',
+    'poi_r1',
+    'poi_transit',
+    'highway-name-path',
+    'highway-name-minor',
+    'highway-name-major',
+    'highway-shield-non-us',
+    'highway-shield-us-interstate',
+    'road_shield_us',
+    'airport',
+    'label_other',
+    'label_village',
+    'label_town',
+    'label_state',
+    'label_city',
+    'label_city_capital',
+    'label_country_3',
+    'label_country_2',
+    'label_country_1',
+    'hybrid-labels',
+  ];
+
+  static const List<String> _vectorRoadLayers = [
+    'road_motorway_link_casing',
+    'road_service_track_casing',
+    'road_link_casing',
+    'road_minor_casing',
+    'road_secondary_tertiary_casing',
+    'road_trunk_primary_casing',
+    'road_motorway_casing',
+    'road_path_pedestrian',
+    'road_motorway_link',
+    'road_service_track',
+    'road_link',
+    'road_minor',
+    'road_secondary_tertiary',
+    'road_trunk_primary',
+    'road_motorway',
+    'road_major_rail',
+    'road_transit_rail',
+    'hybrid-roads',
+  ];
 
   ml.MapLibreMapController? _mapController;
   bool _styleLoaded = false;
   bool _sourcesAdded = false;
+  bool _terrainSourceAdded = false;
   int _lastAppliedMoveVersion = -1;
   String? _lastStyleId;
+  bool _lastProjectionGlobe = true;
+  bool _lastShowBuildings = true;
+  bool _lastShowTerrain = false;
+  bool _lastShowLabels = true;
+  bool _lastShowRoads = true;
+  bool _lastShowTripOverlay = true;
 
   @override
   void initState() {
     super.initState();
     _lastStyleId = widget.offlineViewModel.activeStyleId;
+    _lastProjectionGlobe = widget.mapViewModel.useGlobeProjection;
+    _lastShowBuildings = widget.mapViewModel.showBuildings3d;
+    _lastShowTerrain = widget.mapViewModel.showTerrain3d;
+    _lastShowLabels = widget.mapViewModel.showLabels;
+    _lastShowRoads = widget.mapViewModel.showRoads;
+    _lastShowTripOverlay = widget.mapViewModel.showTripOverlay;
+
     widget.mapViewModel.addListener(_onMapStateChanged);
     widget.tripsViewModel.addListener(_onTripsChanged);
     widget.offlineViewModel.addListener(_onOfflineChanged);
@@ -62,10 +125,32 @@ class _ExploreMapViewState extends State<ExploreMapView> {
   }
 
   void _onMapStateChanged() {
-    if (!widget.mapViewModel.isGlobeMode &&
+    final vm = widget.mapViewModel;
+    if (!vm.isGlobeMode &&
         _mapController != null &&
-        widget.mapViewModel.cameraMoveVersion != _lastAppliedMoveVersion) {
-      _applyPendingCameraTarget();
+        vm.cameraMoveVersion != _lastAppliedMoveVersion) {
+      unawaited(_applyPendingCameraTarget());
+    }
+
+    if (_styleLoaded && _mapController != null) {
+      if (kIsWeb && vm.useGlobeProjection != _lastProjectionGlobe) {
+        _lastProjectionGlobe = vm.useGlobeProjection;
+        unawaited(_applyProjectionAndSky());
+      }
+      if (vm.showBuildings3d != _lastShowBuildings ||
+          vm.showLabels != _lastShowLabels ||
+          vm.showRoads != _lastShowRoads ||
+          vm.showTripOverlay != _lastShowTripOverlay) {
+        _lastShowBuildings = vm.showBuildings3d;
+        _lastShowLabels = vm.showLabels;
+        _lastShowRoads = vm.showRoads;
+        _lastShowTripOverlay = vm.showTripOverlay;
+        unawaited(_applyLayerVisibility());
+      }
+      if (vm.showTerrain3d != _lastShowTerrain) {
+        _lastShowTerrain = vm.showTerrain3d;
+        unawaited(_applyTerrain());
+      }
     }
   }
 
@@ -81,6 +166,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
       _lastStyleId = nextStyle;
       _styleLoaded = false;
       _sourcesAdded = false;
+      _terrainSourceAdded = false;
     }
   }
 
@@ -97,6 +183,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
             target: ml.LatLng(target.latitude, target.longitude),
             zoom: target.zoom,
             tilt: target.tilt,
+            bearing: target.bearing,
           ),
         ),
       );
@@ -105,28 +192,110 @@ class _ExploreMapViewState extends State<ExploreMapView> {
     }
   }
 
+  Future<void> _applyProjectionAndSky() async {
+    final controller = _mapController;
+    if (controller == null || !_styleLoaded) return;
+    try {
+      if (kIsWeb) {
+        final useGlobe = widget.mapViewModel.useGlobeProjection;
+        await controller.setProjection(useGlobe ? 'globe' : 'mercator');
+        if (useGlobe) {
+          await controller.setSky(
+            const ml.SkyProperties(
+              skyColor: '#0B1E3B',
+              horizonColor: '#38BDF8',
+              fogColor: '#93C5FD',
+              fogGroundBlend: 0.25,
+              horizonFogBlend: 0.65,
+              skyHorizonBlend: 0.72,
+              atmosphereBlend: 0.9,
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // Projection/sky not supported on this engine build.
+    }
+  }
+
+  Future<void> _applyTerrain() async {
+    final controller = _mapController;
+    if (controller == null || !_styleLoaded) return;
+    try {
+      if (widget.mapViewModel.showTerrain3d) {
+        if (!_terrainSourceAdded) {
+          await controller.addSource(
+            _terrainSourceId,
+            const ml.RasterDemSourceProperties(
+              tiles: [MapStyles.terrainDemUrl],
+              tileSize: 256,
+              maxzoom: 14,
+              encoding: 'terrarium',
+            ),
+          );
+          _terrainSourceAdded = true;
+        }
+        await controller.setTerrain(
+          const ml.TerrainProperties(
+            source: _terrainSourceId,
+            exaggeration: 1.45,
+          ),
+        );
+      } else {
+        await controller.setTerrain(null);
+      }
+    } catch (_) {
+      // Terrain optional if blocked by GPU/network.
+    }
+  }
+
+  Future<void> _applyLayerVisibility() async {
+    final controller = _mapController;
+    if (controller == null || !_styleLoaded) return;
+
+    Future<void> trySet(String layerId, bool visible) async {
+      try {
+        await controller.setLayerVisibility(layerId, visible);
+      } catch (_) {
+        // Layer not present in current style.
+      }
+    }
+
+    await trySet('building-3d', widget.mapViewModel.showBuildings3d);
+    for (final id in _vectorLabelLayers) {
+      await trySet(id, widget.mapViewModel.showLabels);
+    }
+    for (final id in _vectorRoadLayers) {
+      await trySet(id, widget.mapViewModel.showRoads);
+    }
+    await trySet(_routeLayerId, widget.mapViewModel.showTripOverlay);
+    await trySet(_stopsLayerId, widget.mapViewModel.showTripOverlay);
+  }
+
   Future<void> _onMapStyleLoaded() async {
     final controller = _mapController;
     if (controller == null) return;
     _styleLoaded = true;
     _sourcesAdded = false;
+    _terrainSourceAdded = false;
+
+    await _applyProjectionAndSky();
 
     try {
       await controller.setLight(
         const ml.LightProperties(
           anchor: 'viewport',
           position: [1.15, 210, 35],
-          intensity: 0.45,
+          intensity: 0.5,
         ),
       );
-      if (kIsWeb) {
-        await controller.setProjection('globe');
-      }
-    } catch (_) {
-      // Optional visual enhancement.
-    }
+    } catch (_) {}
 
     await _syncTripOverlays();
+    await _applyLayerVisibility();
+    if (widget.mapViewModel.showTerrain3d) {
+      await _applyTerrain();
+    }
     await _applyPendingCameraTarget();
   }
 
@@ -181,9 +350,9 @@ class _ExploreMapViewState extends State<ExploreMapView> {
           _routeSourceId,
           _routeLayerId,
           const ml.LineLayerProperties(
-            lineColor: '#0EA5E9',
+            lineColor: '#38BDF8',
             lineWidth: 4.0,
-            lineOpacity: 0.88,
+            lineOpacity: 0.92,
             lineCap: 'round',
             lineJoin: 'round',
           ),
@@ -193,7 +362,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
           _stopsSourceId,
           _stopsLayerId,
           const ml.CircleLayerProperties(
-            circleRadius: 8.0,
+            circleRadius: 8.5,
             circleColor: ['get', 'color'],
             circleStrokeWidth: 2.5,
             circleStrokeColor: '#FFFFFF',
@@ -204,9 +373,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
         await controller.setGeoJsonSource(_routeSourceId, routeGeoJson);
         await controller.setGeoJsonSource(_stopsSourceId, stopsGeoJson);
       }
-    } catch (_) {
-      // Ignore transient style reload races.
-    }
+    } catch (_) {}
   }
 
   String _hexColor(Color c) {
@@ -261,7 +428,9 @@ class _ExploreMapViewState extends State<ExploreMapView> {
     );
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Saved "${result.title}" to Day ${result.dayNumber}.')),
+        SnackBar(
+          content: Text('Saved "${result.title}" to Day ${result.dayNumber}.'),
+        ),
       );
     }
   }
@@ -277,19 +446,20 @@ class _ExploreMapViewState extends State<ExploreMapView> {
           widget.mapViewModel.focusLocation(
             latitude: place.latitude,
             longitude: place.longitude,
-            globeZoom: 2.2,
-            mapZoom: 12.2,
+            globeZoom: 2.3,
+            mapZoom: 12.8,
             tilt: 50,
-            switchToMap: !widget.mapViewModel.isGlobeMode,
+            switchToMap: true,
           );
         },
         onAddToTrip: (PlaceSearchResult place) {
           widget.mapViewModel.focusLocation(
             latitude: place.latitude,
             longitude: place.longitude,
-            globeZoom: 2.2,
-            mapZoom: 12.5,
+            globeZoom: 2.3,
+            mapZoom: 13.0,
             tilt: 50,
+            switchToMap: true,
           );
           _openPinCreator(
             lat: place.latitude,
@@ -302,57 +472,229 @@ class _ExploreMapViewState extends State<ExploreMapView> {
     );
   }
 
-  void _openStylePicker() {
+  void _openViewingOptionsSheet() {
     showModalBottomSheet<void>(
       context: context,
-      builder: (context) {
-        final current = widget.offlineViewModel.activeStyleId;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Map Layer & Style',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Powered by OpenFreeMap / OpenStreetMap (free, no API key)',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                RadioGroup<String>(
-                  groupValue: current,
-                  onChanged: (val) {
-                    if (val != null) {
-                      widget.offlineViewModel.setMapStyle(val);
-                    }
-                    Navigator.of(context).pop();
-                  },
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: MapStyles.options
-                        .map(
-                          (style) => RadioListTile<String>(
-                            value: style.id,
-                            title: Text(style.name),
-                            subtitle: Text(style.subtitle),
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.mapViewModel,
+            widget.offlineViewModel,
+          ]),
+          builder: (context, _) {
+            final vm = widget.mapViewModel;
+            final currentStyleId = widget.offlineViewModel.activeStyleId;
+            return SafeArea(
+              child: DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: 0.72,
+                minChildSize: 0.45,
+                maxChildSize: 0.92,
+                builder: (context, scrollController) {
+                  return ListView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.outlineVariant,
+                            borderRadius: BorderRadius.circular(2),
                           ),
-                        )
-                        .toList(),
-                  ),
-                ),
-              ],
-            ),
-          ),
+                        ),
+                      ),
+                      Text(
+                        'Viewing Options & Layers',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Live 2026 OpenFreeMap/OSM vector data & global satellite imagery — free, no API key.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Map Type',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      GridView.count(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                        childAspectRatio: 2.15,
+                        children: MapStyles.options.map((style) {
+                          final selected = style.id == currentStyleId;
+                          return Material(
+                            color: selected
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest
+                                      .withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(14),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () =>
+                                  widget.offlineViewModel.setMapStyle(style.id),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: selected
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Colors.transparent,
+                                    width: 1.8,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      style.icon,
+                                      size: 20,
+                                      color: selected
+                                          ? Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                          : null,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            style.shortLabel,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            style.isRaster ? 'Imagery' : 'Vector',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        '3D & Map Components',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (kIsWeb)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(Icons.public_rounded),
+                          title: const Text('3D Globe Projection'),
+                          subtitle: const Text('Spinning spherical Earth vs flat Mercator'),
+                          value: vm.useGlobeProjection,
+                          onChanged: vm.setGlobeProjection,
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: const Icon(Icons.location_city_rounded),
+                        title: const Text('3D Buildings'),
+                        subtitle: const Text('Extruded buildings in Street 3D view'),
+                        value: vm.showBuildings3d,
+                        onChanged: vm.setShowBuildings3d,
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: const Icon(Icons.landscape_rounded),
+                        title: const Text('3D Terrain & Mountains'),
+                        subtitle: const Text('Global elevation relief (streams online)'),
+                        value: vm.showTerrain3d,
+                        onChanged: (value) {
+                          vm.setShowTerrain3d(value);
+                          if (value) {
+                            unawaited(_zoomToTiltIfFlat());
+                          }
+                        },
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: const Icon(Icons.label_outline_rounded),
+                        title: const Text('City, District & Neighborhood Labels'),
+                        value: vm.showLabels,
+                        onChanged: vm.setShowLabels,
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: const Icon(Icons.alt_route_rounded),
+                        title: const Text('Roads, Highways & Transit'),
+                        value: vm.showRoads,
+                        onChanged: vm.setShowRoads,
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: const Icon(Icons.luggage_rounded),
+                        title: const Text('Active Trip Route & Pins'),
+                        value: vm.showTripOverlay,
+                        onChanged: vm.setShowTripOverlay,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            );
+          },
         );
       },
     );
+  }
+
+  Future<void> _zoomToTiltIfFlat() async {
+    final controller = _mapController;
+    if (controller == null || widget.mapViewModel.is3dTilted) return;
+    widget.mapViewModel.toggle3dTilt();
+    try {
+      await controller.animateCamera(
+        ml.CameraUpdate.newCameraPosition(
+          ml.CameraPosition(
+            target: ml.LatLng(
+              widget.mapViewModel.focusLat,
+              widget.mapViewModel.focusLng,
+            ),
+            zoom: widget.mapViewModel.mapZoom < 7
+                ? 8.5
+                : widget.mapViewModel.mapZoom,
+            tilt: 52.0,
+          ),
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> _downloadCurrentArea() async {
@@ -362,7 +704,8 @@ class _ExploreMapViewState extends State<ExploreMapView> {
     final label =
         'Area (${widget.mapViewModel.focusLat.toStringAsFixed(2)}, ${widget.mapViewModel.focusLng.toStringAsFixed(2)})';
     await widget.offlineViewModel.downloadCustomRegion(
-      regionKey: 'viewport_${widget.mapViewModel.focusLat.toStringAsFixed(2)}_${widget.mapViewModel.focusLng.toStringAsFixed(2)}',
+      regionKey:
+          'viewport_${widget.mapViewModel.focusLat.toStringAsFixed(2)}_${widget.mapViewModel.focusLng.toStringAsFixed(2)}',
       name: label,
       continent: 'Custom Viewport',
       bounds: bounds,
@@ -380,6 +723,61 @@ class _ExploreMapViewState extends State<ExploreMapView> {
         ),
       );
     }
+  }
+
+  Future<void> _zoomBy(double delta) async {
+    final vm = widget.mapViewModel;
+    if (vm.isGlobeMode) {
+      final next = (vm.globeZoom + delta * 0.45).clamp(0.85, 5.5);
+      if (!kIsWeb && next >= 2.45) {
+        vm.focusLocation(
+          latitude: vm.focusLat,
+          longitude: vm.focusLng,
+          globeZoom: next,
+          mapZoom: 6.2,
+          tilt: 45,
+          switchToMap: true,
+        );
+      } else {
+        vm.focusLocation(
+          latitude: vm.focusLat,
+          longitude: vm.focusLng,
+          globeZoom: next,
+          mapZoom: vm.mapZoom,
+          tilt: 0,
+        );
+      }
+      return;
+    }
+
+    final controller = _mapController;
+    if (controller == null) return;
+    try {
+      await controller.animateCamera(
+        delta > 0 ? ml.CameraUpdate.zoomIn() : ml.CameraUpdate.zoomOut(),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _toggleTilt() async {
+    widget.mapViewModel.toggle3dTilt();
+    final controller = _mapController;
+    if (controller == null) return;
+    final targetTilt = widget.mapViewModel.is3dTilted ? 55.0 : 0.0;
+    try {
+      await controller.animateCamera(
+        ml.CameraUpdate.newCameraPosition(
+          ml.CameraPosition(
+            target: ml.LatLng(
+              widget.mapViewModel.focusLat,
+              widget.mapViewModel.focusLng,
+            ),
+            zoom: widget.mapViewModel.mapZoom,
+            tilt: targetTilt,
+          ),
+        ),
+      );
+    } catch (_) {}
   }
 
   void _showStopPreview(ItineraryStop stop) {
@@ -437,10 +835,11 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                       child: FilledButton.icon(
                         onPressed: () {
                           Navigator.of(context).pop();
+                          widget.offlineViewModel.setMapStyle('liberty');
                           widget.mapViewModel.focusLocation(
                             latitude: stop.latitude,
                             longitude: stop.longitude,
-                            mapZoom: 15.0,
+                            mapZoom: 15.5,
                             tilt: 55.0,
                             switchToMap: true,
                           );
@@ -468,27 +867,6 @@ class _ExploreMapViewState extends State<ExploreMapView> {
     );
   }
 
-  Future<void> _toggleTilt() async {
-    widget.mapViewModel.toggle3dTilt();
-    final controller = _mapController;
-    if (controller == null) return;
-    final targetTilt = widget.mapViewModel.is3dTilted ? 52.0 : 0.0;
-    try {
-      await controller.animateCamera(
-        ml.CameraUpdate.newCameraPosition(
-          ml.CameraPosition(
-            target: ml.LatLng(
-              widget.mapViewModel.focusLat,
-              widget.mapViewModel.focusLng,
-            ),
-            zoom: widget.mapViewModel.mapZoom,
-            tilt: targetTilt,
-          ),
-        ),
-      );
-    } catch (_) {}
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -498,30 +876,57 @@ class _ExploreMapViewState extends State<ExploreMapView> {
         widget.offlineViewModel,
       ]),
       builder: (context, _) {
-        final isGlobe = widget.mapViewModel.isGlobeMode;
+        final vm = widget.mapViewModel;
+        final isGlobe = vm.isGlobeMode;
         final activeTrip = widget.tripsViewModel.activeTrip;
         final stops = activeTrip?.allStops ?? const <ItineraryStop>[];
         final isOffline = widget.offlineViewModel.effectiveOffline;
+        final activeStyle = widget.offlineViewModel.activeStyle;
 
         return Stack(
           children: [
-            // Base map layer: either Offline-Ready 3D Globe or Native MapLibre 3D Vector Map
+            // Cosmic deep-space background so the 3D globe floats cleanly
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment(-0.2, -0.3),
+                    radius: 1.25,
+                    colors: [
+                      Color(0xFF0A1D37),
+                      Color(0xFF040B16),
+                      Color(0xFF02060C),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            // Base map layer
             Positioned.fill(
               child: isGlobe
                   ? Globe3dWidget(
-                      atlas: widget.mapViewModel.worldAtlas,
+                      atlas: vm.worldAtlas,
                       stops: stops,
-                      centerLat: widget.mapViewModel.focusLat,
-                      centerLng: widget.mapViewModel.focusLng,
-                      zoom: widget.mapViewModel.globeZoom,
-                      cameraVersion: widget.mapViewModel.cameraMoveVersion,
-                      routeColor: activeTrip?.accentColor ?? const Color(0xFF38BDF8),
+                      centerLat: vm.focusLat,
+                      centerLng: vm.focusLng,
+                      zoom: vm.globeZoom,
+                      cameraVersion: vm.cameraMoveVersion,
+                      routeColor:
+                          activeTrip?.accentColor ?? const Color(0xFF38BDF8),
                       onCameraChanged: (lat, lng, zoom) {
-                        widget.mapViewModel.updateGlobeCamera(
-                          lat: lat,
-                          lng: lng,
-                          zoom: zoom,
-                        );
+                        vm.updateGlobeCamera(lat: lat, lng: lng, zoom: zoom);
+                        // Seamless zoom handoff on mobile into live 2026 vector map
+                        if (!kIsWeb && zoom >= 2.55 && !isOffline) {
+                          vm.focusLocation(
+                            latitude: lat,
+                            longitude: lng,
+                            globeZoom: zoom,
+                            mapZoom: 6.5,
+                            tilt: 42,
+                            switchToMap: true,
+                          );
+                        }
                       },
                       onLongPressLocation: (lat, lng) =>
                           _openPinCreator(lat: lat, lng: lng),
@@ -530,7 +935,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                   : _buildMapLibreView(),
             ),
 
-            // Top floating search & mode bar
+            // Top floating search, quick view switcher & continent jump bar
             SafeArea(
               bottom: false,
               child: Padding(
@@ -541,7 +946,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                   children: [
                     Material(
                       elevation: 6,
-                      shadowColor: Colors.black26,
+                      shadowColor: Colors.black38,
                       borderRadius: BorderRadius.circular(18),
                       color: Theme.of(context).colorScheme.surface
                           .withValues(alpha: 0.94),
@@ -561,7 +966,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                                 child: Text(
                                   isOffline
                                       ? 'Search offline places…'
-                                      : 'Search continents, cities, landmarks…',
+                                      : 'Search any city, district, street…',
                                   style: Theme.of(context).textTheme.bodyMedium
                                       ?.copyWith(
                                         color: Theme.of(
@@ -595,21 +1000,59 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
+                    // Quick style selector chips (Hybrid, 3D Streets, Satellite, Bright, Light, Dark)
+                    SizedBox(
+                      height: 34,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: MapStyles.options.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
+                        itemBuilder: (context, index) {
+                          final style = MapStyles.options[index];
+                          final selected = style.id == activeStyle.id;
+                          return ChoiceChip(
+                            selected: selected,
+                            visualDensity: VisualDensity.compact,
+                            avatar: Icon(
+                              style.icon,
+                              size: 14,
+                              color: selected ? Colors.white : null,
+                            ),
+                            label: Text(
+                              style.shortLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: selected ? Colors.white : null,
+                              ),
+                            ),
+                            selectedColor: const Color(0xFF0284C7),
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .surface
+                                .withValues(alpha: 0.9),
+                            onSelected: (_) =>
+                                widget.offlineViewModel.setMapStyle(style.id),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 6),
                     // Continents quick-jump strip
                     SizedBox(
-                      height: 36,
+                      height: 34,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: MapStyles.continents.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
                         itemBuilder: (context, index) {
                           final c = MapStyles.continents[index];
                           return ActionChip(
                             label: Text(
                               c.name,
                               style: const TextStyle(
-                                fontSize: 12,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -617,18 +1060,19 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                             backgroundColor: Theme.of(context)
                                 .colorScheme
                                 .surface
-                                .withValues(alpha: 0.9),
-                            side: BorderSide(
-                              color: Colors.white.withValues(alpha: 0.25),
-                            ),
+                                .withValues(alpha: 0.86),
                             onPressed: () {
-                              widget.mapViewModel.focusLocation(
-                                latitude: c.lat,
-                                longitude: c.lng,
-                                globeZoom: c.globeZoom,
-                                mapZoom: c.mapZoom,
-                                tilt: isGlobe ? 48 : 35,
-                              );
+                              if (c.name == 'World') {
+                                vm.resetToWorldGlobe();
+                              } else {
+                                vm.focusLocation(
+                                  latitude: c.lat,
+                                  longitude: c.lng,
+                                  globeZoom: c.globeZoom,
+                                  mapZoom: c.mapZoom,
+                                  tilt: isGlobe ? 0 : 28,
+                                );
+                              }
                             },
                           );
                         },
@@ -639,57 +1083,128 @@ class _ExploreMapViewState extends State<ExploreMapView> {
               ),
             ),
 
+            // Live zoom detail HUD pill (left side above trip card)
+            Positioned(
+              left: 14,
+              bottom: 84,
+              child: Material(
+                elevation: 3,
+                borderRadius: BorderRadius.circular(999),
+                color: Colors.black.withValues(alpha: 0.62),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.public_rounded,
+                        size: 14,
+                        color: Color(0xFF38BDF8),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${vm.detailLevelLabel}  ·  ${vm.focusLat.toStringAsFixed(2)}°, ${vm.focusLng.toStringAsFixed(2)}°',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
             // Right floating action stack
             Positioned(
               right: 14,
-              bottom: 108,
+              bottom: 84,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _MapFab(
-                    tooltip: isGlobe
-                        ? 'Switch to Live 3D Vector Map'
-                        : 'Switch to 3D Globe',
-                    icon: isGlobe ? Icons.map_rounded : Icons.public_rounded,
+                    tooltip: 'All Viewing Options & Layers',
+                    icon: Icons.layers_rounded,
                     highlight: true,
-                    label: isGlobe ? '3D Map' : 'Globe',
-                    onTap: () => widget.mapViewModel.setGlobeMode(!isGlobe),
+                    label: 'Layers',
+                    onTap: _openViewingOptionsSheet,
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
+                  _MapFab(
+                    tooltip: kIsWeb
+                        ? (vm.useGlobeProjection
+                              ? 'Switch to Flat Map'
+                              : 'Switch to 3D Globe')
+                        : (isGlobe
+                              ? 'Open Live 2026 Map'
+                              : 'Switch to 3D Globe'),
+                    icon: (kIsWeb ? vm.useGlobeProjection : isGlobe)
+                        ? Icons.map_rounded
+                        : Icons.public_rounded,
+                    label: (kIsWeb ? vm.useGlobeProjection : isGlobe)
+                        ? 'Flat'
+                        : 'Globe',
+                    onTap: () {
+                      if (kIsWeb) {
+                        vm.setGlobeProjection(!vm.useGlobeProjection);
+                      } else {
+                        vm.setGlobeMode(!isGlobe);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
                   if (!isGlobe) ...[
                     _MapFab(
                       tooltip: 'Toggle 3D tilt',
                       icon: Icons.view_in_ar_rounded,
-                      label: widget.mapViewModel.is3dTilted ? '3D' : '2D',
+                      label: vm.is3dTilted ? '3D' : '2D',
                       onTap: _toggleTilt,
                     ),
-                    const SizedBox(height: 10),
-                    _MapFab(
-                      tooltip: 'Change map style',
-                      icon: Icons.layers_rounded,
-                      onTap: _openStylePicker,
-                    ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
+                  ],
+                  _MapFab(
+                    tooltip: 'Zoom in',
+                    icon: Icons.add_rounded,
+                    onTap: () => _zoomBy(1.0),
+                  ),
+                  const SizedBox(height: 6),
+                  _MapFab(
+                    tooltip: 'Zoom out',
+                    icon: Icons.remove_rounded,
+                    onTap: () => _zoomBy(-1.0),
+                  ),
+                  const SizedBox(height: 8),
+                  _MapFab(
+                    tooltip: 'Reset to World 3D Globe',
+                    icon: Icons.zoom_out_map_rounded,
+                    onTap: vm.resetToWorldGlobe,
+                  ),
+                  if (!kIsWeb && !isGlobe) ...[
+                    const SizedBox(height: 8),
                     _MapFab(
                       tooltip: 'Save this area offline',
                       icon: Icons.download_for_offline_rounded,
                       onTap: _downloadCurrentArea,
                     ),
-                    const SizedBox(height: 10),
                   ],
+                  const SizedBox(height: 8),
                   _MapFab(
                     tooltip: 'Drop custom pin at center',
                     icon: Icons.add_location_alt_rounded,
                     onTap: () => _openPinCreator(
-                      lat: widget.mapViewModel.focusLat,
-                      lng: widget.mapViewModel.focusLng,
+                      lat: vm.focusLat,
+                      lng: vm.focusLng,
                     ),
                   ),
                 ],
               ),
             ),
 
-            // Bottom active trip pill & hint
+            // Bottom active trip pill
             Positioned(
               left: 14,
               right: 84,
@@ -714,7 +1229,8 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            color: (activeTrip?.accentColor ?? const Color(0xFF0EA5E9))
+                            color: (activeTrip?.accentColor ??
+                                    const Color(0xFF0EA5E9))
                                 .withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -722,7 +1238,8 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                             activeTrip == null
                                 ? Icons.route_rounded
                                 : Icons.luggage_rounded,
-                            color: activeTrip?.accentColor ?? const Color(0xFF0EA5E9),
+                            color: activeTrip?.accentColor ??
+                                const Color(0xFF0EA5E9),
                             size: 20,
                           ),
                         ),
@@ -741,7 +1258,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
                               ),
                               Text(
                                 activeTrip == null
-                                    ? 'Long-press map to pin a stop'
+                                    ? 'Spin globe & zoom in to streets'
                                     : '${activeTrip.days.length} days · ${activeTrip.totalStops} stops',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -764,9 +1281,10 @@ class _ExploreMapViewState extends State<ExploreMapView> {
   }
 
   Widget _buildMapLibreView() {
+    final activeStyle = widget.offlineViewModel.activeStyle;
     return ml.MapLibreMap(
-      key: ValueKey('map_${widget.offlineViewModel.activeStyleId}'),
-      styleString: widget.offlineViewModel.activeStyle.url,
+      key: ValueKey('map_${activeStyle.id}'),
+      styleString: activeStyle.styleString,
       initialCameraPosition: ml.CameraPosition(
         target: ml.LatLng(
           widget.mapViewModel.focusLat,
@@ -775,6 +1293,7 @@ class _ExploreMapViewState extends State<ExploreMapView> {
         zoom: widget.mapViewModel.mapZoom,
         tilt: widget.mapViewModel.is3dTilted ? 45.0 : 0.0,
       ),
+      minMaxZoomPreference: const ml.MinMaxZoomPreference(0.8, 19.0),
       compassEnabled: true,
       rotateGesturesEnabled: true,
       tiltGesturesEnabled: true,
@@ -791,6 +1310,10 @@ class _ExploreMapViewState extends State<ExploreMapView> {
             lng: cam.target.longitude,
             zoom: cam.zoom,
           );
+          // Smooth return to spinning 3D globe when zoomed far out on mobile
+          if (!kIsWeb && cam.zoom < 1.85) {
+            widget.mapViewModel.setGlobeMode(true);
+          }
         }
       },
       onMapLongClick: (_, latLng) {
@@ -818,34 +1341,36 @@ class _MapFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final bg = highlight ? scheme.primary : scheme.surface.withValues(alpha: 0.94);
-    final fg = highlight ? scheme.onPrimary : scheme.onSurface;
+    final bg = highlight
+        ? const Color(0xFF0284C7)
+        : scheme.surface.withValues(alpha: 0.94);
+    final fg = highlight ? Colors.white : scheme.onSurface;
 
     return Tooltip(
       message: tooltip,
       child: Material(
         elevation: 5,
-        shadowColor: Colors.black26,
-        borderRadius: BorderRadius.circular(16),
+        shadowColor: Colors.black38,
+        borderRadius: BorderRadius.circular(14),
         color: bg,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: label == null ? 12 : 10,
-              vertical: 10,
+              horizontal: label == null ? 10 : 9,
+              vertical: 8,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, color: fg, size: 22),
+                Icon(icon, color: fg, size: 20),
                 if (label != null) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 1),
                   Text(
                     label!,
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 9.5,
                       fontWeight: FontWeight.w700,
                       color: fg,
                     ),

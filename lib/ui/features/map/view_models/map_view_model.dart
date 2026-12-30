@@ -11,6 +11,7 @@ class CameraTarget {
     required this.longitude,
     this.zoom = 12.5,
     this.tilt = 45.0,
+    this.bearing = 0.0,
     this.switchToMap = false,
   });
 
@@ -18,6 +19,7 @@ class CameraTarget {
   final double longitude;
   final double zoom;
   final double tilt;
+  final double bearing;
   final bool switchToMap;
 }
 
@@ -34,23 +36,46 @@ class MapViewModel extends ChangeNotifier {
   WorldAtlasData _worldAtlas = WorldAtlasData.empty;
   WorldAtlasData get worldAtlas => _worldAtlas;
 
-  bool _isGlobeMode = true;
+  /// On Web, open directly on the live MapLibre 3D globe so spinning and
+  /// zooming seamlessly reveals cities, districts, neighborhoods, and streets.
+  /// On mobile, open on the offline 3D globe and auto-handoff on zoom-in.
+  bool _isGlobeMode = !kIsWeb;
   bool get isGlobeMode => _isGlobeMode;
 
-  bool _is3dTilted = true;
+  /// Controls MapLibre GL JS projection on Web (`globe` vs `mercator`).
+  bool _useGlobeProjection = true;
+  bool get useGlobeProjection => _useGlobeProjection;
+
+  bool _is3dTilted = !kIsWeb;
   bool get is3dTilted => _is3dTilted;
 
+  // Viewing component toggles
+  bool _showBuildings3d = true;
+  bool get showBuildings3d => _showBuildings3d;
+
+  bool _showTerrain3d = false;
+  bool get showTerrain3d => _showTerrain3d;
+
+  bool _showLabels = true;
+  bool get showLabels => _showLabels;
+
+  bool _showRoads = true;
+  bool get showRoads => _showRoads;
+
+  bool _showTripOverlay = true;
+  bool get showTripOverlay => _showTripOverlay;
+
   // Shared focus target so Globe and 3D Vector Map stay in sync.
-  double _focusLat = 39.0;
+  double _focusLat = 28.0;
   double get focusLat => _focusLat;
 
-  double _focusLng = 30.0;
+  double _focusLng = 20.0;
   double get focusLng => _focusLng;
 
-  double _globeZoom = 1.15;
+  double _globeZoom = 1.05;
   double get globeZoom => _globeZoom;
 
-  double _mapZoom = 3.2;
+  double _mapZoom = kIsWeb ? 1.85 : 3.2;
   double get mapZoom => _mapZoom;
 
   int _cameraMoveVersion = 0;
@@ -64,6 +89,16 @@ class MapViewModel extends ChangeNotifier {
 
   List<PlaceSearchResult> _searchResults = const [];
   List<PlaceSearchResult> get searchResults => _searchResults;
+
+  String get detailLevelLabel {
+    final z = _isGlobeMode ? (_globeZoom * 1.45) : _mapZoom;
+    if (z < 2.8) return '3D Globe · Continents';
+    if (z < 5.8) return 'Countries & Regions';
+    if (z < 9.5) return 'Cities & Highways';
+    if (z < 12.5) return 'Districts & Suburbs';
+    if (z < 15.0) return 'Neighborhoods & Streets';
+    return 'Street & 3D Buildings';
+  }
 
   Future<void> loadWorldAtlas() async {
     try {
@@ -80,8 +115,44 @@ class MapViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setGlobeProjection(bool enabled) {
+    if (_useGlobeProjection == enabled) return;
+    _useGlobeProjection = enabled;
+    notifyListeners();
+  }
+
   void toggle3dTilt() {
     _is3dTilted = !_is3dTilted;
+    notifyListeners();
+  }
+
+  void setShowBuildings3d(bool value) {
+    if (_showBuildings3d == value) return;
+    _showBuildings3d = value;
+    notifyListeners();
+  }
+
+  void setShowTerrain3d(bool value) {
+    if (_showTerrain3d == value) return;
+    _showTerrain3d = value;
+    notifyListeners();
+  }
+
+  void setShowLabels(bool value) {
+    if (_showLabels == value) return;
+    _showLabels = value;
+    notifyListeners();
+  }
+
+  void setShowRoads(bool value) {
+    if (_showRoads == value) return;
+    _showRoads = value;
+    notifyListeners();
+  }
+
+  void setShowTripOverlay(bool value) {
+    if (_showTripOverlay == value) return;
+    _showTripOverlay = value;
     notifyListeners();
   }
 
@@ -93,6 +164,7 @@ class MapViewModel extends ChangeNotifier {
     _focusLat = lat.clamp(-85.0, 85.0);
     _focusLng = ((lng + 180) % 360 + 360) % 360 - 180;
     _globeZoom = zoom.clamp(0.85, 5.5);
+    notifyListeners();
   }
 
   void updateMapCamera({
@@ -103,6 +175,7 @@ class MapViewModel extends ChangeNotifier {
     _focusLat = lat.clamp(-85.0, 85.0);
     _focusLng = ((lng + 180) % 360 + 360) % 360 - 180;
     _mapZoom = zoom.clamp(0.5, 20.0);
+    notifyListeners();
   }
 
   void focusLocation({
@@ -111,6 +184,7 @@ class MapViewModel extends ChangeNotifier {
     double? globeZoom,
     double mapZoom = 12.5,
     double tilt = 48.0,
+    double bearing = 0.0,
     bool switchToMap = false,
   }) {
     _focusLat = latitude.clamp(-85.0, 85.0);
@@ -120,7 +194,9 @@ class MapViewModel extends ChangeNotifier {
     }
     _mapZoom = mapZoom;
     _is3dTilted = tilt > 5;
-    if (switchToMap) {
+    if (kIsWeb) {
+      _isGlobeMode = false;
+    } else if (switchToMap) {
       _isGlobeMode = false;
     }
     _pendingMapTarget = CameraTarget(
@@ -128,7 +204,29 @@ class MapViewModel extends ChangeNotifier {
       longitude: longitude,
       zoom: mapZoom,
       tilt: tilt,
+      bearing: bearing,
       switchToMap: switchToMap,
+    );
+    _cameraMoveVersion++;
+    notifyListeners();
+  }
+
+  void resetToWorldGlobe() {
+    _focusLat = 24.0;
+    _focusLng = 18.0;
+    _globeZoom = 1.0;
+    _mapZoom = kIsWeb ? 1.85 : 2.5;
+    _is3dTilted = false;
+    _useGlobeProjection = true;
+    if (!kIsWeb) {
+      _isGlobeMode = true;
+    }
+    _pendingMapTarget = CameraTarget(
+      latitude: _focusLat,
+      longitude: _focusLng,
+      zoom: _mapZoom,
+      tilt: 0.0,
+      bearing: 0.0,
     );
     _cameraMoveVersion++;
     notifyListeners();

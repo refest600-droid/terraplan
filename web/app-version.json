@@ -1,9 +1,9 @@
 {
-  "latestVersion": "1.0.0",
-  "latestBuild": 1,
-  "minSupportedBuild": 1,
-  "forceUpdate": false,
-  "releaseNotes": "Initial TerraPlan release with interactive 3D Globe, live 3D vector maps, offline region downloads, multi-day trip itineraries, and JSON/GPX import/export.",
+  "latestVersion": "1.1.0",
+  "latestBuild": 2,
+  "minSupportedBuild": 2,
+  "forceUpdate": true,
+  "releaseNotes": "Live 3D spinning globe on launch! Zoom seamlessly from continents to countries, cities, districts, neighborhoods, streets, and 3D buildings. Added Satellite Hybrid, Satellite, Street 3D (2026 OSM), Bright, Minimal Light, and Dark Night views plus 3D Terrain, Buildings, Roads, and Labels toggles.",
   "androidApkUrl": "https://github.com/refest600-droid/terraplan/releases/latest/download/app-arm64-v8a-release.apk",
   "webAppUrl": "https://refest600-droid.github.io/terraplan/"
 }

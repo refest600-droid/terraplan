@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import '../../domain/models/offline_region_item.dart';
 import '../../domain/models/place_result.dart';
@@ -6,16 +8,28 @@ class MapStyleOption {
   const MapStyleOption({
     required this.id,
     required this.name,
+    required this.shortLabel,
     required this.subtitle,
-    required this.url,
+    required this.styleString,
+    required this.offlineStyleUrl,
+    required this.icon,
     required this.isDark,
+    this.isRaster = false,
   });
 
   final String id;
   final String name;
+  final String shortLabel;
   final String subtitle;
-  final String url;
+
+  /// Either an HTTPS style URL or an inline MapLibre v8 JSON string.
+  final String styleString;
+
+  /// Always an HTTPS OpenFreeMap style URL used by native offline downloads.
+  final String offlineStyleUrl;
+  final IconData icon;
   final bool isDark;
+  final bool isRaster;
 }
 
 class ContinentPreset {
@@ -40,39 +54,160 @@ class MapStyles {
   static const String libertyUrl = 'https://tiles.openfreemap.org/styles/liberty';
   static const String brightUrl = 'https://tiles.openfreemap.org/styles/bright';
   static const String positronUrl = 'https://tiles.openfreemap.org/styles/positron';
+  static const String darkUrl = 'https://tiles.openfreemap.org/styles/dark';
+  static const String fiordUrl = 'https://tiles.openfreemap.org/styles/fiord';
 
-  static const List<MapStyleOption> options = [
+  static const String satelliteTilesUrl =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+  static const String referenceLabelsUrl =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+  static const String referenceRoadsUrl =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+  static const String terrainDemUrl =
+      'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+
+  static final String hybridStyleJson = jsonEncode({
+    'version': 8,
+    'name': 'TerraPlan Satellite Hybrid',
+    'sources': {
+      'satellite': {
+        'type': 'raster',
+        'tiles': [satelliteTilesUrl],
+        'tileSize': 256,
+        'maxzoom': 19,
+        'attribution': 'Imagery © Esri',
+      },
+      'ref_roads': {
+        'type': 'raster',
+        'tiles': [referenceRoadsUrl],
+        'tileSize': 256,
+        'maxzoom': 19,
+      },
+      'ref_labels': {
+        'type': 'raster',
+        'tiles': [referenceLabelsUrl],
+        'tileSize': 256,
+        'maxzoom': 19,
+      },
+    },
+    'layers': [
+      {
+        'id': 'satellite-base',
+        'type': 'raster',
+        'source': 'satellite',
+        'paint': {'raster-fade-duration': 150},
+      },
+      {
+        'id': 'hybrid-roads',
+        'type': 'raster',
+        'source': 'ref_roads',
+        'paint': {'raster-opacity': 0.9, 'raster-fade-duration': 150},
+      },
+      {
+        'id': 'hybrid-labels',
+        'type': 'raster',
+        'source': 'ref_labels',
+        'paint': {'raster-opacity': 0.98, 'raster-fade-duration': 150},
+      },
+    ],
+  });
+
+  static final String satelliteStyleJson = jsonEncode({
+    'version': 8,
+    'name': 'TerraPlan Satellite',
+    'sources': {
+      'satellite': {
+        'type': 'raster',
+        'tiles': [satelliteTilesUrl],
+        'tileSize': 256,
+        'maxzoom': 19,
+        'attribution': 'Imagery © Esri',
+      },
+    },
+    'layers': [
+      {
+        'id': 'satellite-base',
+        'type': 'raster',
+        'source': 'satellite',
+        'paint': {'raster-fade-duration': 150},
+      },
+    ],
+  });
+
+  static final List<MapStyleOption> options = [
+    MapStyleOption(
+      id: 'hybrid',
+      name: 'Satellite Hybrid',
+      shortLabel: 'Hybrid',
+      subtitle: 'Real imagery + roads, cities & districts',
+      styleString: hybridStyleJson,
+      offlineStyleUrl: libertyUrl,
+      icon: Icons.satellite_alt_rounded,
+      isDark: true,
+      isRaster: true,
+    ),
     MapStyleOption(
       id: 'liberty',
-      name: 'Liberty 3D',
-      subtitle: '3D buildings & terrain shading',
-      url: libertyUrl,
+      name: 'Street 3D (2026)',
+      shortLabel: '3D Streets',
+      subtitle: '2026 OSM districts, neighborhoods & 3D buildings',
+      styleString: libertyUrl,
+      offlineStyleUrl: libertyUrl,
+      icon: Icons.location_city_rounded,
       isDark: false,
     ),
     MapStyleOption(
+      id: 'satellite',
+      name: 'Satellite',
+      shortLabel: 'Satellite',
+      subtitle: 'Pure global satellite Earth imagery',
+      styleString: satelliteStyleJson,
+      offlineStyleUrl: libertyUrl,
+      icon: Icons.terrain_rounded,
+      isDark: true,
+      isRaster: true,
+    ),
+    MapStyleOption(
       id: 'bright',
-      name: 'Bright',
-      subtitle: 'Classic high-detail road map',
-      url: brightUrl,
+      name: 'Classic Bright',
+      shortLabel: 'Bright',
+      subtitle: 'Crisp road, transit & neighborhood atlas',
+      styleString: brightUrl,
+      offlineStyleUrl: brightUrl,
+      icon: Icons.map_rounded,
       isDark: false,
     ),
     MapStyleOption(
       id: 'positron',
-      name: 'Positron',
-      subtitle: 'Minimal clean atlas style',
-      url: positronUrl,
+      name: 'Minimal Light',
+      shortLabel: 'Light',
+      subtitle: 'Clean pale cartographic reference map',
+      styleString: positronUrl,
+      offlineStyleUrl: positronUrl,
+      icon: Icons.wb_sunny_outlined,
       isDark: false,
+    ),
+    MapStyleOption(
+      id: 'fiord',
+      name: 'Dark Night',
+      shortLabel: 'Dark',
+      subtitle: 'Deep slate night view for glowing routes',
+      styleString: fiordUrl,
+      offlineStyleUrl: fiordUrl,
+      icon: Icons.dark_mode_rounded,
+      isDark: true,
     ),
   ];
 
   static const List<ContinentPreset> continents = [
-    ContinentPreset(name: 'Europe', lat: 49.0, lng: 14.0, globeZoom: 1.55, mapZoom: 3.6),
-    ContinentPreset(name: 'Asia', lat: 34.0, lng: 98.0, globeZoom: 1.25, mapZoom: 2.8),
-    ContinentPreset(name: 'Africa', lat: 4.0, lng: 21.0, globeZoom: 1.35, mapZoom: 3.0),
-    ContinentPreset(name: 'N. America', lat: 40.0, lng: -98.0, globeZoom: 1.3, mapZoom: 2.9),
-    ContinentPreset(name: 'S. America', lat: -15.0, lng: -60.0, globeZoom: 1.4, mapZoom: 3.0),
-    ContinentPreset(name: 'Oceania', lat: -25.0, lng: 135.0, globeZoom: 1.55, mapZoom: 3.5),
-    ContinentPreset(name: 'Antarctica', lat: -78.0, lng: 15.0, globeZoom: 1.35, mapZoom: 2.2),
+    ContinentPreset(name: 'World', lat: 24.0, lng: 18.0, globeZoom: 1.0, mapZoom: 1.85),
+    ContinentPreset(name: 'Europe', lat: 49.0, lng: 14.0, globeZoom: 1.55, mapZoom: 4.0),
+    ContinentPreset(name: 'Asia', lat: 34.0, lng: 98.0, globeZoom: 1.25, mapZoom: 3.1),
+    ContinentPreset(name: 'Africa', lat: 4.0, lng: 21.0, globeZoom: 1.35, mapZoom: 3.2),
+    ContinentPreset(name: 'N. America', lat: 40.0, lng: -98.0, globeZoom: 1.3, mapZoom: 3.1),
+    ContinentPreset(name: 'S. America', lat: -15.0, lng: -60.0, globeZoom: 1.4, mapZoom: 3.2),
+    ContinentPreset(name: 'Oceania', lat: -25.0, lng: 135.0, globeZoom: 1.55, mapZoom: 3.8),
+    ContinentPreset(name: 'Antarctica', lat: -78.0, lng: 15.0, globeZoom: 1.35, mapZoom: 2.3),
   ];
 
   static final List<OfflinePreset> offlinePresets = [

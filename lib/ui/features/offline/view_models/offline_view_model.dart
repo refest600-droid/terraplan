@@ -22,7 +22,7 @@ class OfflineViewModel extends ChangeNotifier {
 
   bool get effectiveOffline => _isOfflineMode || !_hasNetwork;
 
-  String _activeStyleId = 'liberty';
+  String _activeStyleId = 'hybrid';
   String get activeStyleId => _activeStyleId;
 
   MapStyleOption get activeStyle => MapStyles.options.firstWhere(
@@ -193,7 +193,7 @@ class OfflineViewModel extends ChangeNotifier {
     try {
       final region = await _repository.downloadRegion(
         bounds: bounds,
-        styleUrl: activeStyle.url,
+        styleUrl: activeStyle.offlineStyleUrl,
         minZoom: minZoom,
         maxZoom: maxZoom,
         name: name,

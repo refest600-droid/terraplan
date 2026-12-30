@@ -47,7 +47,7 @@ class LocalStorageService {
 
   Future<String> loadMapStyleId() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_mapStyleIdKey) ?? 'liberty';
+    return prefs.getString(_mapStyleIdKey) ?? 'hybrid';
   }
 
   Future<void> saveMapStyleId(String styleId) async {
